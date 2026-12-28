@@ -5,7 +5,7 @@ seo:
   title: "Resend API in Node.js: Send, Schedule and Batch Email"
 type: blog
 date: 2026-10-29
-lastModified: 2026-11-27
+lastModified: 2026-12-28
 search:
   tags: ["Resend", "Node.js", "TypeScript"]
 ---
@@ -89,7 +89,7 @@ Field names are snake_case on the wire: `reply_to`, `scheduled_at`, and `content
 
 ### Tags
 
-Tags are `{ name, value }` pairs that come back in webhook events, so you can match events to your own records. Names and values may only contain ASCII letters, numbers, underscores, and dashes, up to 256 characters each ([Send Email](https://resend.com/docs/api-reference/emails/send-email), checked Oct 2026). An order ID like `ord_123` fits. An email address or a value with spaces gets a `400 validation_error`.
+Tags are `{ name, value }` pairs that come back in webhook events, so you can match events to your own records. Names and values may only contain ASCII letters, digits, `_` and `-`, up to 256 characters each ([Send Email](https://resend.com/docs/api-reference/emails/send-email), checked Oct 2026). An order ID like `ord_123` fits. An email address or a value with spaces gets a `400 validation_error`.
 
 Resend has no separate metadata field. If you need to attach data that doesn't fit the tag character set, keep it in your database keyed by the email `id`.
 
@@ -326,6 +326,8 @@ export const email = createEmailClient({
 });
 ```
 
+In [Email SDK v4](/docs/guides/migrate/v3-to-v4), the SDK checks the entire route before sending. Postmark cannot deduplicate by key. Passing `idempotencyKey` alone would raise `EmailValidationError` before the first request. This example uses `"best-effort"` so Resend still receives the key. A fallback to Postmark can deliver a second copy. For strict validation, remove the Postmark fallback and omit `idempotency: "best-effort"`.
+
 Then send the invoice email from the first example. Email SDK takes headers as an array of `{ name, value }` pairs and builds Resend's header object for you:
 
 `send-sdk.ts`:
@@ -353,7 +355,7 @@ const result = await email.send(
       },
     ],
   },
-  { idempotencyKey: "invoice-email/ord_123" },
+  { idempotencyKey: "invoice-email/ord_123", idempotency: "best-effort" },
 );
 
 console.log(result.adapter, result.id);
@@ -375,7 +377,7 @@ The adapter posts to `https://api.resend.com/emails` with the fields you built b
 
 ### How the fallback behaves
 
-`retry: { maxAttempts: 3 }` allows three calls to Resend in total, with a short exponential backoff between them. Every attempt carries the same idempotency key, so Resend's retries can't double-send. The SDK's default backoff doesn't read `retry-after`.
+`retry: { maxAttempts: 3 }` allows three calls to Resend in total, with a short exponential backoff between them. Resend deduplicates retries with the same key for 24 hours. The SDK's default backoff doesn't read `retry-after`.
 
 After the last attempt, the fallback decision depends on whether Resend might have accepted the message. A definite rejection, such as a 401 or 422, proves Resend refused the request, so the adapter reports `delivery: "not_sent"` and Postmark takes over even with the default policy. A timeout, a network error, a 408, 409 or 429, or a 5xx can't prove that, so it is `delivery: "unknown"`. For those, the default `onUnknownDelivery: "stop"` throws an `EmailRouteError` and never calls Postmark. The client above sets `onUnknownDelivery: "continue"`, which accepts a possible duplicate in exchange for not losing the email: Resend's idempotency key protects retries to Resend, not a second copy sent through Postmark. [Retries and fallback](/docs/concepts/fallbacks-and-retries) explains the trade-off.
 
