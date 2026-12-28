@@ -3,14 +3,14 @@ title: "How to Send Email from Node.js and TypeScript"
 description: "Send email from Node.js and TypeScript with SMTP and Nodemailer, a provider's HTTP API and fetch, or one client for any provider, and test it without sending."
 type: blog
 date: 2026-10-30
-lastModified: 2026-11-30
+lastModified: 2026-12-28
 search:
   tags: ["Node.js", "TypeScript", "Nodemailer"]
 ---
 
-There are three ways to send email from Node.js: over SMTP with [Nodemailer](https://nodemailer.com), with an email provider's HTTP API through `fetch` or the provider's SDK, or through a provider-neutral library that wraps both. SMTP works with any mail server. An HTTP API usually authenticates with an API key (Amazon SES signs requests with AWS credentials instead) and gives you provider features such as idempotency keys and webhooks. A provider-neutral library keeps your send code the same when you switch providers or add a fallback.
+There are three ways to send email from Node.js: over SMTP with [Nodemailer](https://nodemailer.com), with an email provider's HTTP API through `fetch` or the provider's SDK, or through a provider-neutral library that wraps both. SMTP works with any mail server. An HTTP API usually authenticates with an API key (Amazon SES signs requests with AWS credentials instead) and gives you provider features such as idempotency keys and webhooks. A provider-neutral library gives you one API for multiple providers. Check which message fields and send options each provider supports before switching or adding a fallback.
 
-This guide shows working TypeScript for each, then how to test email code without sending real messages. Every sample was typechecked against `@opencoredev/email-sdk` 3.1.0 and Nodemailer 10.6 on November 30, 2026, and the HTTP and Email SDK samples ran with `bun test` against a stubbed network. No real email was sent.
+This guide shows working TypeScript for each, then how to test email code without sending real messages. The original samples were typechecked against `@opencoredev/email-sdk` 3.1.0 and Nodemailer 10.6 on November 30, 2026, and the HTTP and Email SDK samples ran with `bun test` against a stubbed network. No real email was sent.
 
 ## How do I send email from Node.js?
 
@@ -27,10 +27,10 @@ Verify your domain, keep the credentials on the server, and send through one cli
 
 |                       | SMTP with Nodemailer           | Provider HTTP API     | Email SDK                                |
 | --------------------- | ------------------------------ | --------------------- | ---------------------------------------- |
-| Works with            | Any SMTP server                | One provider          | 26 provider APIs plus SMTP (3.1.0)       |
+| Works with            | Any SMTP server                | One provider          | 27 provider APIs plus SMTP (v4)       |
 | Setup                 | Host, port, username, password | API key or provider credentials | API key or SMTP settings                 |
 | Idempotent retries    | No standard key; some providers accept one | Depends on provider   | Uses the provider's key where it has one |
-| Switching providers   | Change SMTP settings           | Rewrite the send code | Change the adapter                       |
+| Switching providers   | Change SMTP settings           | Rewrite the send code | Change the adapter and check send options |
 | Fallback provider     | Write it yourself              | Write it yourself     | Built in, opt-in                         |
 | Tests without sending | Nodemailer's test transports   | Mock `fetch`          | `memoryAdapter`                          |
 
@@ -120,7 +120,7 @@ The `Idempotency-Key` header means a retry with the same key within 24 hours can
 npm install @opencoredev/email-sdk
 ```
 
-Create the client once. This one picks Resend in production and SMTP everywhere else, and the code that sends doesn't care which:
+Create the client once. This one picks Resend in production and SMTP everywhere else. Resend uses the key in the next example to deduplicate retries. SMTP uses it as the message ID and makes no such guarantee.
 
 `email.ts`:
 
@@ -162,11 +162,13 @@ export async function sendWelcomeEmail(userId: string, to: string) {
 }
 ```
 
-Moving from Resend to Postmark, SES or any other supported provider means changing the adapter in `email.ts`. Every adapter checks the message before it sends, so a field the new provider can't carry fails with an `EmailValidationError` instead of disappearing. The [field support table](/docs/adapters/field-support) lists what each provider accepts.
+If you switch from Resend to Postmark, SES or SendGrid in `email.ts`, v4 throws `EmailValidationError` before sending because these adapters cannot deduplicate by key. To keep `idempotencyKey` in `send-welcome.ts`, add `idempotency: "best-effort"` beside it only if your application can handle duplicates. The [field support table](/docs/adapters/field-support) lists what each provider accepts.
 
 ### Add a fallback provider
 
-List a second adapter and name it as the fallback:
+To use Postmark as a fallback, import the client below from `./email-fallback` in `send-welcome.ts`.
+
+[Email SDK v4 checks every adapter](/docs/guides/migrate/v3-to-v4) before it sends. Postmark cannot deduplicate by key, so the earlier call would throw `EmailValidationError` before reaching Resend. If your application handles duplicates, add `idempotency: "best-effort"` next to `idempotencyKey` in the second argument to `email.send`. Otherwise, keep the original client and key.
 
 `email-fallback.ts`:
 
@@ -186,7 +188,9 @@ export const email = createEmailClient({
 });
 ```
 
-How it behaves: the client tries Resend up to three times. Pass an `idempotencyKey` to `email.send`, as `send-welcome.ts` does, so every attempt carries the same key and a retry can't send twice. Without one, a request Resend accepted but answered with an error can be sent again. If Resend still fails, the fallback depends on whether Resend might have accepted the message. A definite rejection, such as a 401 for a bad key or a 422 for an invalid request, is delivery `"not_sent"`, so Postmark takes over even with the default policy. A timeout, a network error, a 408, 409 or 429, or a 5xx is delivery `"unknown"`, because Resend may already have accepted the message. For those, the default, `onUnknownDelivery: "stop"`, throws an `EmailRouteError` and never calls Postmark. Setting it to `"continue"`, as above, sends through Postmark anyway and accepts that the recipient might get two copies. [Retries and fallback](/docs/concepts/fallbacks-and-retries) explains the choice.
+The client tries Resend up to three times. Resend deduplicates retries with the same key for 24 hours. Postmark does not share that record.
+
+A definite rejection, such as a 401 for a bad key or a 422 for an invalid request, is delivery `"not_sent"`, so Postmark takes over even with the default policy. A timeout, a network error, a 408, 409 or 429, or a 5xx is delivery `"unknown"`, because Resend may already have accepted the message. For those, the default, `onUnknownDelivery: "stop"`, throws an `EmailRouteError` and never calls Postmark. Setting it to `"continue"`, as above, sends through Postmark anyway and accepts that the recipient might get two copies. [Retries and fallback](/docs/concepts/fallbacks-and-retries) explains the choice.
 
 ## Test without sending real email
 
@@ -224,7 +228,7 @@ With plain Nodemailer, `nodemailer.createTransport({ jsonTransport: true })` ret
 
 - Verify the sending domain with your provider, and publish SPF, DKIM and DMARC records.
 - Keep keys in environment variables or a secret manager, on the server only.
-- Send an idempotency key with every send that might be retried, such as from a queue or a webhook handler.
+- Before retrying a send, check which adapters can deduplicate it and how long they keep the key.
 - Store the provider's message ID with the record that triggered the email, so you can match bounce and delivery webhooks to it.
 - Handle bounces and complaints: stop sending to addresses that hard-bounce.
 - Send a plain text part alongside HTML.
