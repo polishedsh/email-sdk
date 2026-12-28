@@ -466,9 +466,9 @@ The [adapter reference](/docs/adapters/resend#verify-from-the-cli) shows a dry-r
 
 ## When to use Resend's own SDK
 
-Resend publishes an official Node.js SDK, [`resend`](https://github.com/resend/resend-node), and recommends it for most projects. It covers the whole API: domains, API keys, contacts, broadcasts, templates, receiving, and React Email rendering through its `react` option. Email SDK covers sending and webhook verification, with the same message shape across 27 adapters. Use Resend's SDK or raw `fetch` for account management and Resend-only features. Use Email SDK when you want send code that keeps working if you add a fallback provider or switch providers later.
+Resend publishes an official Node.js SDK, [`resend`](https://github.com/resend/resend-node), and recommends it for most projects. It covers the whole API: domains, API keys, contacts, broadcasts, templates, receiving, and React Email rendering through its `react` option. Email SDK covers sending and webhook verification, with one message shape across 27 provider APIs and SMTP. Use Resend's SDK or raw `fetch` for account management and Resend-only features. Use Email SDK to route sends through multiple providers. Before switching or adding a fallback, check that every adapter supports the message fields and idempotency options you use.
 
-All code on this page was typechecked against `@opencoredev/email-sdk` 3.0.1, and the Email SDK examples ran against a local stand-in for the Resend API. No real email was sent.
+The invoice example in `send-sdk.ts` passed a TypeScript check against `@opencoredev/email-sdk` 4.0.0. In a test with simulated responses, Resend returned a 422 and Postmark accepted the fallback request. No real email was sent.
 
 ## Related
 

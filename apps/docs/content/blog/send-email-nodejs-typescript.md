@@ -8,7 +8,7 @@ search:
   tags: ["Node.js", "TypeScript", "Nodemailer"]
 ---
 
-There are three ways to send email from Node.js: over SMTP with [Nodemailer](https://nodemailer.com), with an email provider's HTTP API through `fetch` or the provider's SDK, or through a provider-neutral library that wraps both. SMTP works with any mail server. An HTTP API usually authenticates with an API key (Amazon SES signs requests with AWS credentials instead) and gives you provider features such as idempotency keys and webhooks. A provider-neutral library keeps your send code the same when you switch providers or add a fallback.
+There are three ways to send email from Node.js: over SMTP with [Nodemailer](https://nodemailer.com), with an email provider's HTTP API through `fetch` or the provider's SDK, or through a provider-neutral library that wraps both. SMTP works with any mail server. An HTTP API usually authenticates with an API key (Amazon SES signs requests with AWS credentials instead) and gives you provider features such as idempotency keys and webhooks. A provider-neutral library gives you one API for multiple providers. Check which message fields and send options each provider supports before switching or adding a fallback.
 
 This guide shows working TypeScript for each, then how to test email code without sending real messages. The original samples were typechecked against `@opencoredev/email-sdk` 3.1.0 and Nodemailer 10.6 on November 30, 2026, and the HTTP and Email SDK samples ran with `bun test` against a stubbed network. No real email was sent.
 
@@ -30,7 +30,7 @@ Verify your domain, keep the credentials on the server, and send through one cli
 | Works with            | Any SMTP server                | One provider          | 27 provider APIs plus SMTP (v4)       |
 | Setup                 | Host, port, username, password | API key or provider credentials | API key or SMTP settings                 |
 | Idempotent retries    | No standard key; some providers accept one | Depends on provider   | Uses the provider's key where it has one |
-| Switching providers   | Change SMTP settings           | Rewrite the send code | Change the adapter                       |
+| Switching providers   | Change SMTP settings           | Rewrite the send code | Change the adapter and check send options |
 | Fallback provider     | Write it yourself              | Write it yourself     | Built in, opt-in                         |
 | Tests without sending | Nodemailer's test transports   | Mock `fetch`          | `memoryAdapter`                          |
 
@@ -120,7 +120,7 @@ The `Idempotency-Key` header means a retry with the same key within 24 hours can
 npm install @opencoredev/email-sdk
 ```
 
-Create the client once. This one picks Resend in production and SMTP everywhere else, and the code that sends doesn't care which:
+Create the client once. This one picks Resend in production and SMTP everywhere else. Resend uses the key in the next example to deduplicate retries. SMTP uses it as the message ID and makes no such guarantee.
 
 `email.ts`:
 
@@ -162,7 +162,7 @@ export async function sendWelcomeEmail(userId: string, to: string) {
 }
 ```
 
-Moving from Resend to Postmark, SES or any other supported provider means changing the adapter in `email.ts`. Every adapter checks the message before it sends, so a field the new provider can't carry fails with an `EmailValidationError` instead of disappearing. The [field support table](/docs/adapters/field-support) lists what each provider accepts.
+If you switch from Resend to Postmark, SES or SendGrid in `email.ts`, v4 throws `EmailValidationError` before sending because these adapters cannot deduplicate by key. To keep `idempotencyKey` in `send-welcome.ts`, add `idempotency: "best-effort"` beside it only if your application can handle duplicates. The [field support table](/docs/adapters/field-support) lists what each provider accepts.
 
 ### Add a fallback provider
 
